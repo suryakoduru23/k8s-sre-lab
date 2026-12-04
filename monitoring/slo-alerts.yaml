@@ -1,0 +1,52 @@
+# SLO: 99.5% of requests succeed (non-5xx) over 30 days.
+# Error budget = 0.5%. Alerts use multi-window burn rates (Google SRE Workbook, ch. 5).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sre-lab-slo
+  namespace: sre-lab
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: sre-lab-sli
+      rules:
+        # SLI: ratio of failed (5xx) requests
+        - record: sre_lab:error_ratio:rate5m
+          expr: |
+            sum(rate(http_requests_total{namespace="sre-lab",status=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total{namespace="sre-lab"}[5m]))
+        - record: sre_lab:error_ratio:rate1h
+          expr: |
+            sum(rate(http_requests_total{namespace="sre-lab",status=~"5.."}[1h]))
+            /
+            sum(rate(http_requests_total{namespace="sre-lab"}[1h]))
+        # Latency SLI: p95 latency
+        - record: sre_lab:latency_p95:5m
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(http_request_duration_seconds_bucket{namespace="sre-lab"}[5m])) by (le))
+
+    - name: sre-lab-slo-alerts
+      rules:
+        # Fast burn: 14.4x budget burn -> 2% of monthly budget gone in 1 hour
+        - alert: SreLabErrorBudgetFastBurn
+          expr: |
+            sre_lab:error_ratio:rate1h > (14.4 * 0.005)
+            and
+            sre_lab:error_ratio:rate5m > (14.4 * 0.005)
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: "sre-lab is burning its error budget fast"
+            runbook: "docs/runbook.md#high-error-rate"
+        - alert: SreLabHighLatency
+          expr: sre_lab:latency_p95:5m > 0.3
+          for: 10m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "sre-lab p95 latency above 300ms"
+            runbook: "docs/runbook.md#high-latency"

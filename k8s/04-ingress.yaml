@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sre-lab
+  namespace: sre-lab
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: sre-lab.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sre-lab
+                port:
+                  name: http

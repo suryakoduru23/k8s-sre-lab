@@ -1,0 +1,9 @@
+.git
+.github
+k8s
+helm
+monitoring
+docs
+scripts
+**/__pycache__
+**/.pytest_cache

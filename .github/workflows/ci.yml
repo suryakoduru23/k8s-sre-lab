@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r app/requirements.txt
+      - name: Unit tests
+        working-directory: app
+        run: pytest -q
+
+  lint-k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Helm lint
+        run: helm lint helm/sre-lab
+      - name: Validate manifests with kubeconform
+        run: |
+          curl -sL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary k8s/
+          helm template sre-lab helm/sre-lab | ./kubeconform -strict -summary -
+
+  deploy-kind:
+    needs: [test, lint-k8s]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: sre-lab
+      - name: Build and load image
+        run: |
+          docker build -t sre-lab:1.0.0 .
+          kind load docker-image sre-lab:1.0.0 --name sre-lab
+      - name: Deploy with Helm
+        run: |
+          helm upgrade --install sre-lab ./helm/sre-lab \
+            --namespace sre-lab --create-namespace \
+            --set ingress.enabled=false --set autoscaling.enabled=false
+          kubectl rollout status deployment/sre-lab -n sre-lab --timeout=120s
+      - name: Smoke test
+        run: |
+          kubectl port-forward -n sre-lab svc/sre-lab 8080:80 &
+          sleep 5
+          curl -sf http://localhost:8080/healthz
+          curl -sf http://localhost:8080/ | tee /dev/stderr | grep -q message
